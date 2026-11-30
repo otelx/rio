@@ -1,0 +1,21 @@
+{{- if .Values.enabled }}
+{{- if and .Release.IsUpgrade (not (.Capabilities.APIVersions.Has "rio.otelx.github.io/v1alpha1")) }}
+{{- fail "RIO CRD is missing: apply charts/rio/crds/instrumentations.yaml before enabling a dependency on upgrade (Helm installs native CRDs only on install)" }}
+{{- end }}
+{{- if and (not .Values.serviceAccount.create) (not .Values.serviceAccount.name) }}
+{{- fail "serviceAccount.name is required when serviceAccount.create=false" }}
+{{- end }}
+{{- if and .Values.policy.create (empty .Values.policy.rules) }}
+{{- fail "policy.rules must select explicit application namespaces when policy.create=true" }}
+{{- end }}
+{{- if and (eq .Values.webhook.tls.mode "external") (or (not .Values.webhook.tls.secretName) (not .Values.webhook.tls.caBundle)) }}
+{{- fail "external TLS requires webhook.tls.secretName and PEM webhook.tls.caBundle" }}
+{{- end }}
+{{- if and (eq .Values.webhook.tls.mode "certManager") (not .Values.webhook.tls.certManager.issuerRef.name) }}
+{{- fail "certManager TLS requires webhook.tls.certManager.issuerRef.name" }}
+{{- end }}
+{{- $legacy := lookup "admissionregistration.k8s.io/v1" "MutatingWebhookConfiguration" "" "rio" }}
+{{- if and $legacy (not (index (default dict $legacy.metadata.annotations) "meta.helm.sh/release-name")) }}
+{{- fail "script-based RIO installation detected; follow docs/helm.md migration before installing" }}
+{{- end }}
+{{- end }}

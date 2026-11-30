@@ -44,3 +44,10 @@ install:
 	./scripts/install.sh "$(OPERATOR_IMAGE)"
 uninstall:
 	./scripts/uninstall.sh
+
+.PHONY: helm-test helm-e2e
+helm-test: prepare
+	helm lint charts/rio --strict
+	python3 -m unittest discover -s scripts/tests -p test_helm.py -v
+helm-e2e: prepare
+	python3 scripts/helm_e2e.py

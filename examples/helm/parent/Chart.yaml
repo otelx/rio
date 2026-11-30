@@ -1,0 +1,9 @@
+apiVersion: v2
+name: platform-example
+version: 0.1.0
+type: application
+dependencies:
+  - name: rio
+    version: 0.1.0
+    repository: oci://ghcr.io/otelx/rio/charts
+    condition: rio.enabled

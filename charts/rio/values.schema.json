@@ -1,0 +1,724 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "RIO Helm values",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    },
+    "global": {
+      "type": "object"
+    },
+    "nameOverride": {
+      "type": "string",
+      "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+      "maxLength": 40
+    },
+    "fullnameOverride": {
+      "type": "string",
+      "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+      "maxLength": 40
+    },
+    "commonLabels": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "propertyNames": {
+        "not": {
+          "enum": [
+            "app.kubernetes.io/name",
+            "app.kubernetes.io/instance",
+            "app.kubernetes.io/component",
+            "app.kubernetes.io/managed-by",
+            "helm.sh/chart"
+          ]
+        }
+      }
+    },
+    "commonAnnotations": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "propertyNames": {
+        "not": {
+          "anyOf": [
+            {
+              "pattern": "^(helm\\.sh/|meta\\.helm\\.sh/)"
+            },
+            {
+              "enum": [
+                "rio.otelx.github.io/renewal-token",
+                "cert-manager.io/inject-ca-from"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "image": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$"
+        },
+        "tag": {
+          "type": "string",
+          "pattern": "^$|^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$",
+          "not": {
+            "enum": [
+              "latest"
+            ]
+          }
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^$|^sha256:[a-f0-9]{64}$"
+        },
+        "pullPolicy": {
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "tag",
+        "digest",
+        "pullPolicy"
+      ],
+      "anyOf": [
+        {
+          "properties": {
+            "digest": {
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "properties": {
+            "tag": {
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ]
+      }
+    },
+    "serviceAccount": {
+      "type": "object",
+      "properties": {
+        "create": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+          "maxLength": 63
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "not": {
+              "anyOf": [
+                {
+                  "pattern": "^(helm\\.sh/|meta\\.helm\\.sh/)"
+                },
+                {
+                  "enum": [
+                    "rio.otelx.github.io/renewal-token",
+                    "cert-manager.io/inject-ca-from"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "create",
+        "name"
+      ]
+    },
+    "rbac": {
+      "type": "object",
+      "properties": {
+        "create": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "create"
+      ]
+    },
+    "resources": {
+      "type": "object"
+    },
+    "podSecurityContext": {
+      "type": "object",
+      "required": [
+        "runAsNonRoot"
+      ],
+      "properties": {
+        "runAsNonRoot": {
+          "const": true
+        },
+        "runAsUser": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "securityContext": {
+      "type": "object",
+      "required": [
+        "allowPrivilegeEscalation",
+        "readOnlyRootFilesystem",
+        "capabilities"
+      ],
+      "properties": {
+        "allowPrivilegeEscalation": {
+          "const": false
+        },
+        "readOnlyRootFilesystem": {
+          "const": true
+        },
+        "capabilities": {
+          "type": "object",
+          "required": [
+            "drop"
+          ],
+          "properties": {
+            "drop": {
+              "type": "array",
+              "contains": {
+                "const": "ALL"
+              }
+            },
+            "add": {
+              "type": "array",
+              "maxItems": 0
+            }
+          }
+        }
+      }
+    },
+    "nodeSelector": {
+      "type": "object",
+      "required": [
+        "kubernetes.io/os"
+      ],
+      "properties": {
+        "kubernetes.io/os": {
+          "const": "linux"
+        }
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "tolerations": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "affinity": {
+      "type": "object"
+    },
+    "topologySpreadConstraints": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "priorityClassName": {
+      "type": "string"
+    },
+    "podLabels": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "propertyNames": {
+        "not": {
+          "enum": [
+            "app.kubernetes.io/name",
+            "app.kubernetes.io/instance",
+            "app.kubernetes.io/component",
+            "app.kubernetes.io/managed-by",
+            "helm.sh/chart"
+          ]
+        }
+      }
+    },
+    "podAnnotations": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "propertyNames": {
+        "not": {
+          "anyOf": [
+            {
+              "pattern": "^(helm\\.sh/|meta\\.helm\\.sh/)"
+            },
+            {
+              "enum": [
+                "rio.otelx.github.io/renewal-token",
+                "cert-manager.io/inject-ca-from"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "webhook": {
+      "type": "object",
+      "properties": {
+        "timeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "not": {
+              "anyOf": [
+                {
+                  "pattern": "^(helm\\.sh/|meta\\.helm\\.sh/)"
+                },
+                {
+                  "enum": [
+                    "rio.otelx.github.io/renewal-token",
+                    "cert-manager.io/inject-ca-from"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "tls": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "enum": [
+                "generated",
+                "certManager",
+                "external"
+              ]
+            },
+            "secretName": {
+              "type": "string",
+              "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+              "maxLength": 63
+            },
+            "durationDays": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1825
+            },
+            "renewalToken": {
+              "type": "string"
+            },
+            "caBundle": {
+              "type": "string"
+            },
+            "certManager": {
+              "type": "object",
+              "properties": {
+                "issuerRef": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "Issuer",
+                        "ClusterIssuer"
+                      ]
+                    },
+                    "group": {
+                      "const": "cert-manager.io"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "kind",
+                    "group"
+                  ]
+                },
+                "duration": {
+                  "type": "string",
+                  "pattern": "^[0-9]+h$"
+                },
+                "renewBefore": {
+                  "type": "string",
+                  "pattern": "^[0-9]+h$"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "issuerRef",
+                "duration",
+                "renewBefore"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "secretName",
+            "durationDays",
+            "renewalToken",
+            "caBundle",
+            "certManager"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "timeoutSeconds",
+        "tls"
+      ]
+    },
+    "policy": {
+      "type": "object",
+      "properties": {
+        "image": {
+          "type": "object",
+          "properties": {
+            "repository": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$"
+            },
+            "tag": {
+              "type": "string",
+              "pattern": "^$|^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$",
+              "not": {
+                "enum": [
+                  "latest"
+                ]
+              }
+            },
+            "digest": {
+              "type": "string",
+              "pattern": "^$|^sha256:[a-f0-9]{64}$"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "repository",
+            "tag",
+            "digest"
+          ],
+          "anyOf": [
+            {
+              "properties": {
+                "digest": {
+                  "minLength": 1
+                }
+              }
+            },
+            {
+              "properties": {
+                "tag": {
+                  "minLength": 1
+                }
+              }
+            }
+          ]
+        },
+        "endpoint": {
+          "type": "string",
+          "pattern": "^https?://[^/]+.*$"
+        },
+        "timeoutSeconds": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 3600,
+          "default": 300
+        },
+        "retryToken": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "signals": {
+          "type": "object",
+          "required": [
+            "traces",
+            "metrics",
+            "logs"
+          ],
+          "properties": {
+            "traces": {
+              "type": "boolean"
+            },
+            "metrics": {
+              "type": "boolean"
+            },
+            "logs": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "env": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^OTEL_[A-Z0-9_]+$",
+                "maxLength": 128
+              },
+              "value": {
+                "type": "string",
+                "maxLength": 4096
+              },
+              "valueFrom": {
+                "type": "object"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "rules": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "selector",
+              "action"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 63
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "Inject",
+                  "Skip"
+                ]
+              },
+              "selector": {
+                "type": "object",
+                "required": [
+                  "namespaces"
+                ],
+                "properties": {
+                  "namespaces": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^(\\*|[a-z0-9]([-a-z0-9]*[a-z0-9])?)$",
+                      "maxLength": 63
+                    }
+                  },
+                  "workloads": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "kind",
+                        "name"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "Deployment",
+                            "StatefulSet",
+                            "DaemonSet",
+                            "Pod",
+                            "ReplicaSet",
+                            "Job",
+                            "CronJob"
+                          ]
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 253
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "image": {
+                "type": "string",
+                "minLength": 1
+              },
+              "endpoint": {
+                "type": "string",
+                "pattern": "^https?://[^/]+.*$"
+              },
+              "signals": {
+                "type": "object",
+                "properties": {
+                  "traces": {
+                    "type": "boolean"
+                  },
+                  "metrics": {
+                    "type": "boolean"
+                  },
+                  "logs": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "env": {
+                "type": "array",
+                "maxItems": 100,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^OTEL_[A-Z0-9_]+$",
+                      "maxLength": 128
+                    },
+                    "value": {
+                      "type": "string",
+                      "maxLength": 4096
+                    },
+                    "valueFrom": {
+                      "type": "object"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "create": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "create",
+        "image",
+        "endpoint",
+        "signals",
+        "rules",
+        "timeoutSeconds"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "create": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "rules": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "lifecycle": {
+      "type": "object",
+      "properties": {
+        "timeoutSeconds": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 3600
+        },
+        "resources": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "timeoutSeconds",
+        "resources"
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "enabled",
+    "nameOverride",
+    "fullnameOverride",
+    "commonLabels",
+    "commonAnnotations",
+    "image",
+    "imagePullSecrets",
+    "serviceAccount",
+    "rbac",
+    "resources",
+    "podSecurityContext",
+    "securityContext",
+    "nodeSelector",
+    "tolerations",
+    "affinity",
+    "topologySpreadConstraints",
+    "priorityClassName",
+    "podLabels",
+    "podAnnotations",
+    "webhook",
+    "policy",
+    "lifecycle"
+  ]
+}

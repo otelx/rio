@@ -1,0 +1,112 @@
+{{- if .Values.enabled }}
+{{- $name := include "rio.fullname" . }}
+{{- $tlsName := include "rio.tlsName" . }}
+{{- $dns := printf "%s.%s.svc" $name .Release.Namespace }}
+{{- $bundle := .Values.webhook.tls.caBundle }}
+{{- if eq .Values.webhook.tls.mode "generated" }}
+{{- $live := lookup "v1" "Secret" .Release.Namespace $tlsName }}
+{{- $ca := dict }}
+{{- $crt := "" }}
+{{- $key := "" }}
+{{- if $live }}
+{{- if or (not (hasKey $live.data "ca.crt")) (not (hasKey $live.data "ca.key")) }}
+{{- fail "generated TLS Secret lacks ca.crt/ca.key; use external mode for pre-existing certificates" }}
+{{- end }}
+{{- $ca = buildCustomCert (index $live.data "ca.crt") (index $live.data "ca.key") }}
+{{- if eq (default "" (index (default dict $live.metadata.annotations) "rio.otelx.github.io/renewal-token")) .Values.webhook.tls.renewalToken }}
+{{- $crt = index $live.data "tls.crt" | b64dec }}
+{{- $key = index $live.data "tls.key" | b64dec }}
+{{- end }}
+{{- else }}
+{{- $ca = genCA (printf "%s-ca" $dns) 3650 }}
+{{- end }}
+{{- if not $crt }}
+{{- $cert := genSignedCert $dns nil (list $dns (printf "%s.cluster.local" $dns)) (int .Values.webhook.tls.durationDays) $ca }}
+{{- $crt = $cert.Cert }}
+{{- $key = $cert.Key }}
+{{- end }}
+{{- $bundle = $ca.Cert }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $tlsName }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{ include "rio.labels" . | nindent 4 }}
+  annotations:
+    rio.otelx.github.io/renewal-token: {{ .Values.webhook.tls.renewalToken | quote }}
+    {{- include "rio.annotations" . | nindent 4 }}
+type: kubernetes.io/tls
+data:
+  tls.crt: {{ $crt | b64enc }}
+  tls.key: {{ $key | b64enc }}
+  ca.crt: {{ $ca.Cert | b64enc }}
+  ca.key: {{ $ca.Key | b64enc }}
+---
+{{- end }}
+{{- if eq .Values.webhook.tls.mode "certManager" }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{ include "rio.labels" . | nindent 4 }}
+  annotations: {{ include "rio.annotations" . | nindent 4 }}
+spec:
+  secretName: {{ $tlsName }}
+  dnsNames: [{{ $dns | quote }}, {{ printf "%s.cluster.local" $dns | quote }}]
+  duration: {{ .Values.webhook.tls.certManager.duration }}
+  renewBefore: {{ .Values.webhook.tls.certManager.renewBefore }}
+  issuerRef: {{ toYaml .Values.webhook.tls.certManager.issuerRef | nindent 4 }}
+---
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{ include "rio.labels" . | nindent 4 }}
+  annotations: {{ include "rio.annotations" . | nindent 4 }}
+spec:
+  selector: {{ include "rio.selector" . | nindent 4 }}
+  ports:
+    - {name: https, port: 443, targetPort: webhook}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  name: {{ $name }}
+  labels: {{ include "rio.labels" . | nindent 4 }}
+  annotations:
+    {{- with .Values.webhook.annotations }}{{ toYaml . | nindent 4 }}{{ end }}
+    {{- if eq .Values.webhook.tls.mode "certManager" }}
+    cert-manager.io/inject-ca-from: {{ printf "%s/%s" .Release.Namespace $name | quote }}
+    {{- end }}
+    {{- include "rio.annotations" . | nindent 4 }}
+webhooks:
+  - name: pods.rio.otelx.github.io
+    admissionReviewVersions: [v1]
+    sideEffects: None
+    failurePolicy: Ignore
+    timeoutSeconds: {{ .Values.webhook.timeoutSeconds }}
+    reinvocationPolicy: IfNeeded
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [{{ .Release.Namespace | quote }}, kube-system, kube-public, kube-node-lease]
+    matchConditions:
+      - name: exclude-critical-pods
+        expression: '!has(object.spec.priorityClassName) || !(object.spec.priorityClassName in ["system-node-critical", "system-cluster-critical"])'
+    clientConfig:
+      service:
+        namespace: {{ .Release.Namespace }}
+        name: {{ $name }}
+        path: /mutate
+      caBundle: {{ $bundle | b64enc | quote }}
+    rules:
+      - operations: [CREATE]
+        apiGroups: ['']
+        apiVersions: [v1]
+        resources: [pods]
+        scope: Namespaced
+{{- end }}
