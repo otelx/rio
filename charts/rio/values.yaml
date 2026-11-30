@@ -1,0 +1,75 @@
+# One RIO installation and one Instrumentation/cluster per cluster.
+enabled: true
+nameOverride: ""
+fullnameOverride: ""
+commonLabels: {}
+commonAnnotations: {}
+image:
+  repository: ghcr.io/otelx/rio/operator
+  tag: v0.1.0
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+rbac:
+  create: true
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 256Mi}
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  seccompProfile: {type: RuntimeDefault}
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: {drop: [ALL]}
+nodeSelector: {kubernetes.io/os: linux}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""
+podLabels: {}
+podAnnotations: {}
+webhook:
+  # RIO uses fail-open transport behavior; explicit admission denials still fail.
+  timeoutSeconds: 10
+  annotations: {}
+  tls:
+    # generated, certManager, or external. Generated certificates reuse live CA/key.
+    mode: generated
+    secretName: ""
+    durationDays: 365
+    # Change this token with helm upgrade to renew the leaf under the existing CA.
+    renewalToken: ""
+    # Required PEM bundle for external mode; never put private keys in values.
+    caBundle: ""
+    certManager:
+      issuerRef: {name: "", kind: ClusterIssuer, group: cert-manager.io}
+      duration: 2160h
+      renewBefore: 720h
+policy:
+  # External policy management is the default. Chart-managed policies use hooks.
+  create: false
+  image:
+    repository: ghcr.io/otelx/rio/instrumentation
+    tag: v0.1.0
+    digest: ""
+  endpoint: http://collector.telemetry.svc.cluster.local:4318
+  signals: {traces: true, metrics: false, logs: false}
+  timeoutSeconds: 300
+  retryToken: ""
+  env: []
+  rules: []
+lifecycle:
+  # Keep enabled=true, set policy.create=false, and wait for this upgrade to succeed
+  # before disabling a parent dependency. Removes RIO after policy finalization.
+  decommission: false
+  # Helm's --timeout must exceed this duration. Failed cleanup retains controller.
+  timeoutSeconds: 900
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}

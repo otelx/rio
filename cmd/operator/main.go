@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"flag"
 	"log/slog"
 	"net/http"
@@ -18,6 +19,11 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "helm-lifecycle" {
+		must(runHelmLifecycle())
+		return
+	}
+
 	namespace := flag.String("namespace", "rio-system", "operator namespace")
 	cert := flag.String("tls-cert", "/tls/tls.crt", "webhook serving certificate")
 	key := flag.String("tls-key", "/tls/tls.key", "webhook serving key")
@@ -46,16 +52,26 @@ func main() {
 	go c.Run(ctx)
 	mux := http.NewServeMux()
 	mux.Handle("/mutate", &operator.Webhook{Authority: authority, Store: store, Kube: kube, Namespace: *namespace})
-	webhook := &http.Server{Addr: ":9443", Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
+	_, err = tls.LoadX509KeyPair(*cert, *key)
+	must(err)
+	// Read the mounted Secret for each handshake so certificate renewal does
+	// not require a controller restart or touch recovery signing material.
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+		pair, err := tls.LoadX509KeyPair(*cert, *key)
+		return &pair, err
+	}}
+	webhook := &http.Server{TLSConfig: tlsConfig, Addr: ":9443", Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
 	healthMux := http.NewServeMux()
 	healthMux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) })
-	healthMux.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
+	ready := func(w http.ResponseWriter, r *http.Request) {
 		if !store.Get().Synced {
 			http.Error(w, "synchronizing", 503)
 			return
 		}
 		w.WriteHeader(200)
-	})
+	}
+	healthMux.HandleFunc("/readyz", ready)
+	mux.HandleFunc("/readyz", ready)
 	health := &http.Server{Addr: ":8080", Handler: healthMux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if e := health.ListenAndServe(); e != nil && e != http.ErrServerClosed {
@@ -64,7 +80,7 @@ func main() {
 		}
 	}()
 	go func() {
-		if e := webhook.ListenAndServeTLS(*cert, *key); e != nil && e != http.ErrServerClosed {
+		if e := webhook.ListenAndServeTLS("", ""); e != nil && e != http.ErrServerClosed {
 			slog.Error("webhook server", "error", e)
 			stop()
 		}

@@ -1,0 +1,7 @@
+RIO is experimental; consult docs/helm.md and docs/compatibility.md.
+Keep namespace {{ .Release.Namespace }} and Secret rio-snapshot-authority for recovery.
+Use --timeout 20m for install/upgrade/rollback/uninstall; do not bypass hooks.
+Before disabling an installed dependency, upgrade with lifecycle.decommission=true
+and policy.create=false while enabled=true; wait for success, then disable it.
+Accidental disabling retains the controller; re-enable to recover and decommission.
+Externally owned Instrumentation/cluster must be deleted and finalized before uninstall.

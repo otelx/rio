@@ -69,9 +69,15 @@ func (c *Controller) Reconcile(ctx context.Context) (reconcileErr error) {
 		if err = json.Unmarshal(bytes, policy); err != nil {
 			return err
 		}
-		if err = policy.Validate(); err != nil {
-			c.Store.Set(Snapshot{})
-			return c.status(ctx, cr, "Invalid", nil, err.Error())
+		if policy.DeletionTimestamp == nil {
+			if err = policy.Validate(); err != nil {
+				c.Store.Set(Snapshot{})
+				return c.status(ctx, cr, "Invalid", nil, err.Error())
+			}
+		} else {
+			// Removal uses authenticated workload history, not the desired
+			// configuration. Invalid desired settings must not trap a finalizer.
+			policy.Spec = Spec{TimeoutSeconds: 300}
 		}
 		if policy.DeletionTimestamp == nil && !slices.Contains(cr.GetFinalizers(), Finalizer) {
 			cr.SetFinalizers(append(cr.GetFinalizers(), Finalizer))

@@ -1,0 +1,9 @@
+policy:
+  create: true
+  endpoint: http://collector.telemetry.svc.cluster.local:4318
+  signals: {traces: true, metrics: false, logs: false}
+  rules:
+    - name: applications
+      selector:
+        namespaces: [applications]
+      action: Inject

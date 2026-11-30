@@ -1,0 +1,72 @@
+{{- if and .Values.enabled .Values.rbac.create }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  # Fixed name enforces one controller per cluster through Helm ownership checks.
+  name: rio-operator
+  labels: {{ include "rio.labels" . | nindent 4 }}
+  annotations: {{ include "rio.annotations" . | nindent 4 }}
+rules:
+  - apiGroups: [rio.otelx.github.io]
+    resources: [instrumentations, instrumentations/status, instrumentations/finalizers]
+    verbs: [get, list, watch, update, patch]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [get, list, watch, update, patch]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get]
+  - apiGroups: ['']
+    resources: [pods, nodes]
+    verbs: [get, list, watch]
+  - apiGroups: ['']
+    resources: [pods]
+    verbs: [delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "rio.fullname" . }}
+  labels: {{ include "rio.labels" . | nindent 4 }}
+  annotations: {{ include "rio.annotations" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: rio-operator}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "rio.sa" . }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "rio.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{ include "rio.labels" . | nindent 4 }}
+  annotations: {{ include "rio.annotations" . | nindent 4 }}
+rules:
+  - apiGroups: ['']
+    resources: [pods]
+    verbs: [create]
+  - apiGroups: ['']
+    resources: [secrets]
+    resourceNames: [rio-snapshot-authority]
+    verbs: [get]
+  - apiGroups: ['']
+    resources: [secrets]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "rio.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{ include "rio.labels" . | nindent 4 }}
+  annotations: {{ include "rio.annotations" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ include "rio.fullname" . }}}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "rio.sa" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
