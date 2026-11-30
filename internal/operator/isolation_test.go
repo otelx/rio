@@ -325,3 +325,22 @@ func TestReconcileExcludesCriticalWorkloads(t *testing.T) {
 		}
 	}
 }
+
+func TestInvalidDesiredPolicyDoesNotTrapFinalization(t *testing.T) {
+	p := testPolicy()
+	p.Spec.Endpoint = "invalid"
+	p.Finalizers = []string{Finalizer}
+	now := meta.Now()
+	p.DeletionTimestamp = &now
+	c, dyn := isolationController(t, p)
+	if err := c.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	cr, err := dyn.Resource(PolicyResource).Get(context.Background(), PolicyName, meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cr.GetFinalizers()) != 0 || !c.Store.Get().Synced {
+		t.Fatal("invalid desired policy blocked removal")
+	}
+}
