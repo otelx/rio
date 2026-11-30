@@ -2,8 +2,11 @@
 
 import importlib.util
 import json
+import os
 from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 try:
     import yaml
@@ -127,3 +130,23 @@ class ChartReleaseTests(unittest.TestCase):
                 {"image": image, "policy": {"image": image}},
                 denied,
             )
+
+    def test_outputs_are_emitted_only_after_source_and_image_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "outputs"
+            with (
+                patch("sys.argv", ["chart_release.py", "--github-output"]),
+                patch.dict(os.environ, GITHUB_OUTPUT=str(output)),
+                patch.object(self.module, "check_source", return_value="0.1.0+build.2"),
+                patch.object(
+                    self.module,
+                    "check_images",
+                    side_effect=ValueError("missing images"),
+                ) as images,
+            ):
+                with self.assertRaises(ValueError):
+                    self.module.main()
+                self.assertFalse(output.exists())
+                images.side_effect = None
+                self.module.main()
+            self.assertEqual(output.read_text(), "oci_version=0.1.0_build.2\n")

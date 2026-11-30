@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check chart publication authority before any registry authentication."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -107,10 +108,16 @@ def check_images(chart, values, run=command):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--github-output", action="store_true")
+    args = parser.parse_args()
     chart = yaml.safe_load((ROOT / "charts/rio/Chart.yaml").read_text())
     values = yaml.safe_load((ROOT / "charts/rio/values.yaml").read_text())
     version = check_source(os.environ, chart)
     check_images(chart, values)
+    if args.github_output:
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            output.write("oci_version=" + version.replace("+", "_") + "\n")
     print("Verified chart source and published application defaults: " + version)
 
 
