@@ -351,9 +351,16 @@ class Suite:
         parent = self.directory / "parent"
         shutil.copytree(ROOT / "examples/helm/parent", parent)
         shutil.copytree(ROOT / "charts/rio", parent / "charts/rio")
+        # A parent-owned resource must survive every child lifecycle operation.
+        (parent / "templates").mkdir()
+        (parent / "templates/unrelated.yaml").write_text(
+            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n"
+            "  name: unrelated-parent-component\ndata:\n  marker: keep-me\n"
+        )
         self.chart = parent
         self.values["enabled"] = False
         self.helm("install", parent=True)
+        assert self.get("configmap", "unrelated-parent-component", self.namespace)
         assert self.get("crd", "instrumentations.rio.otelx.github.io") is None
         assert self.get("clusterrole", "rio-operator") is None
         assert not self.k(
@@ -590,12 +597,104 @@ class Suite:
         self.values["enabled"] = True
         self.helm("upgrade", parent=True)
         assert authority == self.authority()
-        self.helm("uninstall")
+        print(
+            "Testing parent-preserving decommission and failed cleanup retry",
+            flush=True,
+        )
+        unrelated = self.get("configmap", "unrelated-parent-component", self.namespace)
+        unrelated_uid = unrelated["metadata"]["uid"]
+        # A decommission upgrade must leave the controller available if policy
+        # finalization cannot finish. This hold belongs only to the test.
+        self.k(
+            "patch",
+            "instrumentation",
+            "cluster",
+            "--type=merge",
+            "-p",
+            json.dumps(
+                {
+                    "metadata": {
+                        "finalizers": [
+                            "rio.otelx.github.io/remove-instrumentation",
+                            "example.com/test-hold",
+                        ]
+                    }
+                }
+            ),
+        )
+        self.values["policy"]["create"] = False
+        self.values["lifecycle"]["decommission"] = True
+        self.helm("upgrade", parent=True, check=False)
+        assert self.get("deployment", "platform-rio", self.namespace)
+        policy = self.get("instrumentation", "cluster")
+        assert policy["metadata"]["finalizers"] == ["example.com/test-hold"]
+        self.instrumented(False)
+        self.k(
+            "patch",
+            "instrumentation",
+            "cluster",
+            "--type=json",
+            "-p",
+            '[{"op":"remove","path":"/metadata/finalizers/0"}]',
+        )
+        self.helm("upgrade", parent=True)
+        assert self.get("instrumentation", "cluster") is None
+        self.assert_parent_preserved(unrelated_uid)
+        for resource, name, namespace in (
+            ("deployment", "platform-rio", self.namespace),
+            ("service", "platform-rio", self.namespace),
+            ("secret", "platform-rio-tls", self.namespace),
+            ("serviceaccount", "platform-rio", self.namespace),
+            ("mutatingwebhookconfiguration", "platform-rio", None),
+            ("clusterrole", "rio-operator", None),
+            ("clusterrolebinding", "platform-rio", None),
+            ("role", "platform-rio", self.namespace),
+            ("rolebinding", "platform-rio", self.namespace),
+        ):
+            wait(
+                lambda: self.get(resource, name, namespace) is None,
+                resource + " removed",
+            )
+        # Only after successful cleanup may Helm remove the child and its
+        # lifecycle RBAC; the parent release and unrelated resources remain.
+        self.values["enabled"] = False
+        self.helm("upgrade", parent=True)
+        self.assert_parent_preserved(unrelated_uid)
+        for resource in ("serviceaccount", "role", "rolebinding", "configmap"):
+            suffix = "-policy" if resource == "configmap" else ""
+            assert (
+                self.get(resource, "platform-rio-lifecycle" + suffix, self.namespace)
+                is None
+            )
+        for resource in ("clusterrole", "clusterrolebinding"):
+            assert self.get(resource, "platform-rio-lifecycle") is None
+        assert self.get("crd", "instrumentations.rio.otelx.github.io")
         self.instrumented(False)
         assert self.get("deployment", "platform-rio", self.namespace) is None
         assert authority == self.authority()
         self.trace(False)
+        self.helm("uninstall")
         print("Helm lifecycle integration passed", flush=True)
+
+    def assert_parent_preserved(self, uid):
+        unrelated = self.get("configmap", "unrelated-parent-component", self.namespace)
+        assert unrelated["metadata"]["uid"] == uid, "Parent resource was replaced"
+        assert unrelated["data"]["marker"] == "keep-me"
+        status = json.loads(
+            run(
+                self.helm_binary,
+                "status",
+                self.release,
+                "-n",
+                self.namespace,
+                "--kubeconfig",
+                self.kubeconfig,
+                "-o",
+                "json",
+                env=self.env,
+            ).stdout
+        )
+        assert status["info"]["status"] == "deployed", "Parent release is not deployed"
 
 
 def main():

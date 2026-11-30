@@ -9,7 +9,7 @@ Chart `0.1.0` and matching controller/payload `v0.1.0` are **not published by th
 Install from this checkout now, using accessible candidate images:
 
 ```bash
-helm lint charts/rio --strict
+helm lint charts/rio --strict --kube-version 1.35.0
 helm install rio ./charts/rio --namespace operators --create-namespace \
   --set image.repository=ghcr.io/otelx/rio/operator --set image.tag=dev \
   --set policy.image.repository=ghcr.io/otelx/rio/instrumentation --set policy.image.tag=dev \
@@ -73,6 +73,7 @@ The base OTLP URL is `http://collector.telemetry.svc.cluster.local:4318`; RIO ow
 | `policy.create` | False by default: manage `Instrumentation/cluster` yourself. True: hooks apply and own it after verifying webhook TLS and synchronization. |
 | `policy.endpoint/signals/env/rules/timeoutSeconds/retryToken` | Real CRD configuration. Rules support exact application namespaces, workload selectors, Inject/Skip, and per-rule image/endpoint/signals/env overrides. Policy environment values can reference Secrets in application namespaces; do not put credentials in Helm values or release history. |
 | `lifecycle.timeoutSeconds` | Hook deadline, default 900 seconds. Helm's timeout must exceed this plus scheduling/startup time; use 20 minutes by default. |
+| `lifecycle.decommission` | False by default. With `enabled=true` and `policy.create=false`, the upgrade hook finalizes policy cleanup and removes retained RIO resources before a parent dependency is disabled. |
 
 Required arguments, probes, ports, Secret mount, replica count, and Recreate strategy are intentionally fixed. The controller has no leader election. Additional replicas and changing these runtime contracts are unsupported. Parent `global` values do not implicitly replace image registries or telemetry endpoints.
 
@@ -101,7 +102,8 @@ helm install platform examples/helm/parent --namespace operators --create-namesp
 When enabling RIO for the first time in an **existing** parent release, install the CRD explicitly before the upgrade. Helm does not install a newly enabled dependency's native CRDs during an ordinary upgrade; the chart rejects that case before creating operator resources:
 
 ```bash
-kubectl apply -f charts/rio/crds/instrumentations.yaml
+helm show crds oci://ghcr.io/otelx/rio/charts/rio --version 0.1.0 > rio-crds.yaml
+kubectl apply -f rio-crds.yaml
 kubectl wait --for=condition=Established crd/instrumentations.rio.otelx.github.io --timeout=60s
 helm upgrade platform examples/helm/parent --namespace operators \
   --set rio.enabled=true --wait --timeout 20m
@@ -109,11 +111,32 @@ helm upgrade platform examples/helm/parent --namespace operators \
 
 For offline upgrade rendering, pass `--is-upgrade --api-versions rio.otelx.github.io/v1alpha1` after verifying the target cluster's CRD separately.
 
+Pin `helm show crds --version` to the exact dependency version. Review the exported CRD before applying it; for source evaluation before publication, use `kubectl apply -f charts/rio/crds/instrumentations.yaml` from the matching checkout instead.
+
 Its default `rio.enabled=false` installs nothing from RIO, including no CRD or cluster-scoped RBAC/webhook. This relies on Helm removing the disabled dependency from the chart tree, and is tested with `--include-crds` rendering and a real installation. `enabled` is a dependency condition; Helm's native `crds/` processing does not inspect a standalone chart's `enabled=false` value. To suppress all resources, disable the dependency through the parent condition rather than installing a standalone disabled chart.
 
 The parent release name and operator namespace are arbitrary. Application namespace selectors under `rio.policy.rules` remain independent. A parent chart's install/upgrade hooks must account for the child post-install hook if they require instrumentation before creating their own Pods; ordinary resources are submitted before post-install hooks, and the controller subsequently rolls supported selected workloads.
 
-**Before disabling a live dependency, uninstall the parent release with hooks enabled, or keep the dependency enabled until a planned parent maintenance window.** Helm does not run child pre-delete hooks when an upgrade disables/removes that child. Essential operator resources therefore use `helm.sh/resource-policy: keep`: an accidental disable retains the Deployment, ServiceAccount, operator RBAC, TLS, and webhook, keeping policy finalization possible. Lifecycle RBAC is removed with the dependency. Re-enable the same dependency under the same release identity, then uninstall normally. Do not delete the release record, use `--no-hooks`, or delete the namespace to work around this guard. Moving RIO between Helm releases is an explicit migration, not an enable toggle.
+To remove RIO while preserving the parent release and its other components, use two upgrades with the same parent chart version and full production values. First, keep RIO enabled and request decommission:
+
+```bash
+helm upgrade platform examples/helm/parent --namespace operators \
+  --reuse-values --set rio.enabled=true --set rio.policy.create=false \
+  --set rio.lifecycle.decommission=true --wait --timeout 20m
+```
+
+The post-upgrade hook deletes only the release-owned policy, waits for controller finalization, then removes retained RIO webhook/controller resources. An external policy blocks decommission until its owner deletes it and cleanup finishes. A cleanup failure fails the upgrade and retains the controller; resolve the cause and retry this first command. Setting only `policy.create=false` removes the owned policy but keeps the operator running.
+
+**Wait for the decommission upgrade to succeed before disabling or removing the dependency.** Then remove the remaining lifecycle RBAC/configuration by disabling it:
+
+```bash
+helm upgrade platform examples/helm/parent --namespace operators \
+  --reuse-values --set rio.enabled=false --wait --timeout 20m
+```
+
+The parent release and unrelated resources stay installed. The CRD, operator namespace, recovery authority Secret, externally supplied ServiceAccount/RBAC/TLS, and externally managed application resources remain. Keep `decommission=true` until the dependency is disabled; to install RIO again later, explicitly set it back to false and choose the desired policy settings. Avoid rollback to a revision with active RIO unless reinstalling it is intended.
+
+Helm does not run child pre-delete hooks when an upgrade disables/removes that child. Essential operator resources therefore use `helm.sh/resource-policy: keep`: an accidental disable retains the Deployment, ServiceAccount, operator RBAC, TLS, and webhook, keeping policy finalization possible. Lifecycle RBAC is removed with the dependency. Re-enable the same dependency under the same release identity, then follow the two-step decommission workflow. Do not delete the release record, use `--no-hooks`, or delete the namespace to work around this guard. Moving RIO between Helm releases is an explicit migration, not an enable toggle.
 
 ## CRDs, upgrades, and rollback
 

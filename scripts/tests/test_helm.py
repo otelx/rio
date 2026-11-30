@@ -248,6 +248,40 @@ class ChartTests(unittest.TestCase):
             "operators/evaluation-rio",
         )
 
+    def test_decommission_uses_cleanup_hooks(self):
+        docs = self.render({"lifecycle": {"decommission": True}})
+        # Keep the controller rendered until the post-upgrade cleanup hook has
+        # finalized the policy; disabling the dependency would skip that hook.
+        self.assertTrue(any(d["kind"] == "Deployment" for d in docs))
+        hooks = [d for d in docs if d["kind"] == "Job"]
+        self.assertEqual(len(hooks), 2)
+        for hook in hooks:
+            pod = hook["spec"]["template"]["spec"]
+            env = {v["name"]: v["value"] for v in pod["containers"][0]["env"]}
+            self.assertEqual(env["RIO_HOOK_ACTION"], "delete")
+            self.assertNotIn("RIO_POLICY_FILE", env)
+            self.assertNotIn("volumes", pod)
+            resources = json.loads(env["RIO_RETAINED_RESOURCES"])
+            self.assertTrue(any(r["resource"] == "deployments" for r in resources))
+            self.assertFalse(
+                any(r["name"] == "rio-snapshot-authority" for r in resources)
+            )
+        error = self.helm(
+            "template",
+            "test",
+            "charts/rio",
+            "--kube-version",
+            "1.35.0",
+            "--set",
+            "lifecycle.decommission=true,policy.create=true",
+            "--set",
+            "policy.rules[0].name=apps,policy.rules[0].action=Inject",
+            "--set",
+            "policy.rules[0].selector.namespaces[0]=applications",
+            ok=False,
+        )
+        self.assertIn("lifecycle.decommission requires policy.create=false", error)
+
     def test_invalid_values(self):
         for argument in [
             "image.tag=latest",
@@ -315,6 +349,26 @@ class ChartTests(unittest.TestCase):
             "--api-versions",
             "rio.otelx.github.io/v1alpha1",
         )
+
+    def test_parent_enforces_kubernetes_range_only_when_enabled(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / ".artifacts") as directory:
+            parent = Path(directory)
+            shutil.copytree(ROOT / "examples/helm/parent", parent, dirs_exist_ok=True)
+            shutil.copytree(ROOT / "charts/rio", parent / "charts/rio")
+            for version in ("1.34.0", "1.35.0", "1.35.3", "1.36.0"):
+                args = ["template", "platform", parent, "--kube-version", version]
+                with self.subTest(version=version):
+                    disabled = self.helm(*args, "--include-crds")
+                    self.assertEqual(list(yaml.safe_load_all(disabled)), [])
+                    supported = version.startswith("1.35.")
+                    output = self.helm(*args, "--set", "rio.enabled=true", ok=supported)
+                    if supported:
+                        self.assertIn("kind: Deployment", output)
+                    else:
+                        self.assertIn(
+                            "RIO requires Kubernetes >=1.35.0-0 <1.36.0-0", output
+                        )
+                        self.assertIn("detected v" + version, output)
 
     def test_package(self):
         with tempfile.TemporaryDirectory(dir=ROOT / ".artifacts") as directory:

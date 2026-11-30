@@ -74,6 +74,7 @@ subjects:
     name: {{ $hookName }}
     namespace: {{ .Release.Namespace }}
 {{- range $action := list "apply" "delete" }}
+{{- $cleanup := or (eq $action "delete") $.Values.lifecycle.decommission }}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -104,14 +105,14 @@ spec:
           securityContext: {{ toYaml $.Values.securityContext | nindent 12 }}
           resources: {{ toYaml $.Values.lifecycle.resources | nindent 12 }}
           env:
-            - {name: RIO_HOOK_ACTION, value: {{ $action | quote }}}
+            - {name: RIO_HOOK_ACTION, value: {{ ternary "delete" "apply" $cleanup | quote }}}
             - {name: RIO_HELM_OWNER, value: {{ include "rio.owner" $ | quote }}}
             - {name: RIO_HOOK_TIMEOUT, value: {{ printf "%ds" (int $.Values.lifecycle.timeoutSeconds) | quote }}}
             - {name: RIO_WEBHOOK_NAME, value: {{ $name | quote }}}
             - {name: RIO_WEBHOOK_URL, value: {{ printf "https://%s.%s.svc/mutate" $name $.Release.Namespace | quote }}}
             - name: RIO_RETAINED_RESOURCES
               value: {{ include "rio.retained" $ | quote }}
-{{- if eq $action "apply" }}
+{{- if not $cleanup }}
             - {name: RIO_POLICY_FILE, value: /policy/spec.json}
           volumeMounts:
             - {name: policy, mountPath: /policy, readOnly: true}

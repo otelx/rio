@@ -65,6 +65,9 @@ policy:
   env: []
   rules: []
 lifecycle:
+  # Keep enabled=true, set policy.create=false, and wait for this upgrade to succeed
+  # before disabling a parent dependency. Removes RIO after policy finalization.
+  decommission: false
   # Helm's --timeout must exceed this duration. Failed cleanup retains controller.
   timeoutSeconds: 900
   resources:

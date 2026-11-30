@@ -47,7 +47,7 @@ uninstall:
 
 .PHONY: helm-test helm-e2e
 helm-test: prepare
-	helm lint charts/rio --strict
+	helm lint charts/rio --strict --kube-version 1.35.0
 	python3 -m unittest discover -s scripts/tests -p test_helm.py -v
 helm-e2e: prepare
 	python3 scripts/helm_e2e.py

@@ -1,6 +1,12 @@
 {{- if .Values.enabled }}
+{{- if not (semverCompare .Chart.KubeVersion .Capabilities.KubeVersion.Version) }}
+{{- fail (printf "RIO requires Kubernetes %s; detected %s" .Chart.KubeVersion .Capabilities.KubeVersion.Version) }}
+{{- end }}
+{{- if and .Values.lifecycle.decommission .Values.policy.create }}
+{{- fail "lifecycle.decommission requires policy.create=false; keep enabled=true until decommission completes" }}
+{{- end }}
 {{- if and .Release.IsUpgrade (not (.Capabilities.APIVersions.Has "rio.otelx.github.io/v1alpha1")) }}
-{{- fail "RIO CRD is missing: apply charts/rio/crds/instrumentations.yaml before enabling a dependency on upgrade (Helm installs native CRDs only on install)" }}
+{{- fail "RIO CRD is missing: install the CRD from the matching chart version before enabling a dependency on upgrade; see docs/helm.md (Helm installs native CRDs only on install)" }}
 {{- end }}
 {{- if and (not .Values.serviceAccount.create) (not .Values.serviceAccount.name) }}
 {{- fail "serviceAccount.name is required when serviceAccount.create=false" }}

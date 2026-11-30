@@ -687,12 +687,16 @@
         },
         "resources": {
           "type": "object"
+        },
+        "decommission": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
       "required": [
         "timeoutSeconds",
-        "resources"
+        "resources",
+        "decommission"
       ]
     }
   },
