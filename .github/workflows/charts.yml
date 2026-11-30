@@ -1,0 +1,59 @@
+name: Publish Helm chart
+
+on:
+  push:
+    tags: ['chart-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chart-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'otelx/rio'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Install validation dependencies
+        run: |
+          python3 -m pip install PyYAML==6.0.3
+          curl -fsSL https://get.helm.sh/helm-v3.19.2-linux-amd64.tar.gz -o /tmp/helm.tar.gz
+          echo '2114c9dea2844dce6d0ee2d792a9aae846be8cf53d5b19dc2988b5a0e8fec26e  /tmp/helm.tar.gz' | sha256sum -c -
+          tar -xzf /tmp/helm.tar.gz -C /tmp
+          sudo install /tmp/linux-amd64/helm /usr/local/bin/helm
+      - name: Verify reviewed source, successful CI, and application images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/chart_release.py
+      - name: Validate and package
+        run: |
+          make helm-test
+          python3 -m unittest discover -s scripts/tests -p test_chart_release.py -v
+          helm package charts/rio --destination .artifacts/charts
+      - name: Authenticate chart publication
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$REGISTRY_TOKEN" | helm registry login ghcr.io --username '${{ github.actor }}' --password-stdin
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username '${{ github.actor }}' --password-stdin
+      - name: Refuse replacement of an existing chart version
+        run: |
+          version=$(python3 -c 'from pathlib import Path; import yaml; print(yaml.safe_load(Path("charts/rio/Chart.yaml").read_text())["version"].replace("+", "_"))')
+          scripts/check-image-absent.sh "ghcr.io/otelx/rio/charts/rio:$version"
+      - name: Publish versioned OCI chart
+        run: helm push .artifacts/charts/rio-*.tgz oci://ghcr.io/otelx/rio/charts

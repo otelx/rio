@@ -45,6 +45,27 @@ jobs:
           python3 -m py_compile scripts/telemetry_e2e.py scripts/telemetry/*.py
           python3 -m json.tool payload/versions.json > /dev/null
 
+  charts:
+    name: Helm chart contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Install Helm and chart validation dependencies
+        run: |
+          python3 -m pip install PyYAML==6.0.3
+          curl -fsSL https://get.helm.sh/helm-v3.19.2-linux-amd64.tar.gz -o /tmp/helm.tar.gz
+          echo '2114c9dea2844dce6d0ee2d792a9aae846be8cf53d5b19dc2988b5a0e8fec26e  /tmp/helm.tar.gz' | sha256sum -c -
+          tar -xzf /tmp/helm.tar.gz -C /tmp
+          sudo install /tmp/linux-amd64/helm /usr/local/bin/helm
+      - run: make helm-test
+      - run: python3 -m unittest discover -s scripts/tests -p test_chart_release.py -v
+
   images:
     name: Build and load agents (${{ matrix.arch }})
     needs: quality
@@ -204,6 +225,21 @@ jobs:
         run: |
           export CLUSTER_NAME="${CLUSTER_NAME,,}"
           make e2e
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Verify Helm installation, telemetry, and lifecycle
+        env:
+          IMAGE_VOLUME_ENABLED: ${{ matrix.delivery == 'imageVolume' }}
+          EXPECT_DELIVERY: ${{ matrix.delivery }}
+          HELM_SHA256: ${{ matrix.arch == 'arm64' && '566e9f3a5a83a81e4b03503ae37e368edd52d699619e8a9bb1fdf21561ae0e88' || '2114c9dea2844dce6d0ee2d792a9aae846be8cf53d5b19dc2988b5a0e8fec26e' }}
+        run: |
+          python3 -m pip install PyYAML==6.0.3
+          curl -fsSL 'https://get.helm.sh/helm-v3.19.2-linux-${{ matrix.arch }}.tar.gz' -o /tmp/helm.tar.gz
+          printf '%s  /tmp/helm.tar.gz\n' "$HELM_SHA256" | sha256sum -c -
+          tar -xzf /tmp/helm.tar.gz -C /tmp
+          sudo install '/tmp/linux-${{ matrix.arch }}/helm' /usr/local/bin/helm
+          make helm-e2e
       - name: Verify five-language telemetry and cross-language propagation
         run: python3 scripts/telemetry_e2e.py --arch '${{ matrix.arch }}' --delivery '${{ matrix.delivery }}'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -366,7 +402,7 @@ jobs:
       group: release-publication
       cancel-in-progress: false
     if: startsWith(github.ref, 'refs/tags/') && github.event_name == 'push'
-    needs: [quality, integration, upgrades, platforms]
+    needs: [quality, charts, integration, upgrades, platforms]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
