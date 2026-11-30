@@ -1,6 +1,6 @@
 # Install RIO with Helm
 
-RIO is experimental. This chart preserves the [compatibility boundaries](compatibility.md), including Kubernetes 1.35, Linux amd64/arm64, one operator replica with Recreate strategy, the singleton cluster-scoped `Instrumentation/cluster`, supported workload update strategies, and fail-open webhook transport behavior. It does not establish additional runtime, security-profile, signal, or cross-release compatibility. Helm 3.19.2 is the chart validation baseline.
+RIO is experimental. This chart preserves the [compatibility boundaries](compatibility.md), including Kubernetes 1.35, Linux amd64/arm64, one operator replica with Recreate strategy, the singleton cluster-scoped `Instrumentation/cluster`, supported workload update strategies, and fail-open webhook transport behavior. It does not establish additional runtime, security-profile, signal, or cross-release compatibility. CI runs chart contracts with Helm 3.19.2 and 4.3.0, lifecycle tests with Helm 3.19.2 on both architectures and delivery modes, and a Helm 4.3.0 lifecycle lane on amd64 with init-container delivery. The Kubernetes range is checked explicitly when RIO is enabled, including as a dependency; a disabled dependency does not restrict its parent's Kubernetes version.
 
 ## Availability and installation
 
