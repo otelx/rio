@@ -62,3 +62,7 @@ RIO grew out of the namespace-driven integration demonstrated in [OpenTelemetry 
 ## License
 
 [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) and [payload/NOTICE](payload/NOTICE) for attribution and bundled component information.
+
+## Helm installation
+
+See the [Helm guide](docs/helm.md) for standalone installation, optional parent dependencies, policy ownership, certificates, lifecycle safety, and chart publication status. RIO remains experimental.

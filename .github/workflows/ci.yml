@@ -45,6 +45,41 @@ jobs:
           python3 -m py_compile scripts/telemetry_e2e.py scripts/telemetry/*.py
           python3 -m json.tool payload/versions.json > /dev/null
 
+  charts:
+    name: Helm chart contracts (Helm ${{ matrix.helm }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        helm: [3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version-file: .python-version
+      - name: Install chart validation dependencies
+        run: python3 -m pip install -r .github/requirements.txt
+      # Literal action inputs let Renovate track each Helm major independently.
+      - name: Set up Helm 3
+        if: matrix.helm == 3
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.22.1
+          checksum-policy: required
+          token: ''
+      - name: Set up Helm 4
+        if: matrix.helm == 4
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+          checksum-policy: required
+          token: ''
+      - run: make helm-test
+      - run: python3 -m unittest discover -s scripts/tests -p test_chart_release.py -v
+
   images:
     name: Build and load agents (${{ matrix.arch }})
     needs: quality
@@ -366,7 +401,7 @@ jobs:
       group: release-publication
       cancel-in-progress: false
     if: startsWith(github.ref, 'refs/tags/') && github.event_name == 'push'
-    needs: [quality, integration, upgrades, platforms]
+    needs: [quality, charts, integration, upgrades, platforms]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

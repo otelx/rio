@@ -44,3 +44,8 @@ install:
 	./scripts/install.sh "$(OPERATOR_IMAGE)"
 uninstall:
 	./scripts/uninstall.sh
+
+.PHONY: helm-test
+helm-test: prepare
+	helm lint charts/rio --strict --kube-version 1.35.0
+	python3 -m unittest discover -s scripts/tests -p test_helm.py -v

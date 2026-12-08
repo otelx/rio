@@ -1,0 +1,16 @@
+{{- if .Values.enabled }}
+{{- $json := "" }}
+{{- if .Values.policy.create }}
+{{- $spec := omit .Values.policy "create" "image" }}
+{{- $_ := set $spec "image" (include "rio.image" .Values.policy.image) }}
+{{- $json = toJson $spec }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "rio.fullname" . }}-lifecycle-policy
+  namespace: {{ .Release.Namespace }}
+  labels: {{ include "rio.labels" . | nindent 4 }}
+data:
+  spec.json: {{ $json | quote }}
+{{- end }}

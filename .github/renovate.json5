@@ -46,6 +46,22 @@
       groupName: 'GitHub Actions (non-major)',
     },
     {
+      description: 'Keep Helm 3 compatibility checks on the Helm 3 release line',
+      matchManagers: ['github-actions'],
+      matchPackageNames: ['helm/helm'],
+      matchCurrentVersion: '/^v?3\\./',
+      allowedVersions: '>=3 <4',
+      groupName: 'Helm 3',
+    },
+    {
+      description: 'Keep Helm 4 validation and publication on the Helm 4 release line',
+      matchManagers: ['github-actions'],
+      matchPackageNames: ['helm/helm'],
+      matchCurrentVersion: '/^v?4\\./',
+      allowedVersions: '>=4 <5',
+      groupName: 'Helm 4',
+    },
+    {
       description: 'Group routine base image updates and digest refreshes',
       matchDatasources: ['docker'],
       matchUpdateTypes: ['minor', 'patch', 'pin', 'digest', 'pinDigest'],

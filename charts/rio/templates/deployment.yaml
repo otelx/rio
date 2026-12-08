@@ -1,0 +1,44 @@
+{{- if .Values.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "rio.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{ include "rio.labels" . | nindent 4 }}
+  annotations: {{ include "rio.annotations" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{ include "rio.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- with .Values.podLabels }}{{ toYaml . | nindent 8 }}{{ end }}
+        {{- include "rio.selector" . | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations: {{ toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "rio.sa" . }}
+      {{- include "rio.scheduling" . | nindent 6 }}
+      containers:
+        - name: operator
+          image: {{ include "rio.image" .Values.image | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [{{ printf "--namespace=%s" .Release.Namespace | quote }}]
+          ports:
+            - {name: webhook, containerPort: 9443}
+            - {name: health, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /readyz, port: health}
+          livenessProbe:
+            httpGet: {path: /healthz, port: health}
+          resources: {{ toYaml .Values.resources | nindent 12 }}
+          securityContext: {{ toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - {name: tls, mountPath: /tls, readOnly: true}
+      volumes:
+        - name: tls
+          secret: {secretName: {{ include "rio.tlsName" . }}}
+{{- end }}

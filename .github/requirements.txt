@@ -1,0 +1,2 @@
+# Shared dependencies for Helm validation and lifecycle checks.
+PyYAML==6.0.3

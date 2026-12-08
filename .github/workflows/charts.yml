@@ -1,0 +1,143 @@
+name: Publish Helm chart
+
+on:
+  push:
+    tags: ['chart-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chart-publication
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: github.repository == 'otelx/rio'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      oci_version: ${{ steps.release.outputs.oci_version }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version-file: .python-version
+      - name: Install validation dependencies
+        run: python3 -m pip install -r .github/requirements.txt
+      - name: Set up Helm 4
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+          checksum-policy: required
+          token: ''
+      - name: Validate chart
+        run: make helm-test
+      - name: Verify chart tag and published application images
+        id: release
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          from pathlib import Path
+          import subprocess
+          import yaml
+
+          chart = yaml.safe_load(Path('charts/rio/Chart.yaml').read_text())
+          values = yaml.safe_load(Path('charts/rio/values.yaml').read_text())
+          version = str(chart['version'])
+          if os.environ['GITHUB_REF_NAME'] != 'chart-v' + version:
+              raise SystemExit('Release tag must match chart-v' + version)
+          expected_tag = ('v' + str(chart['appVersion'])).replace('+', '_')
+          for image in (values['image'], values['policy']['image']):
+              if image['tag'] != expected_tag or image['digest']:
+                  raise SystemExit('Default images must use the matching appVersion tag')
+              subprocess.run(['docker', 'manifest', 'inspect',
+                              image['repository'] + ':' + image['tag']],
+                             check=True, stdout=subprocess.DEVNULL)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('oci_version=' + version.replace('+', '_') + '\n')
+          PYTHON
+      - name: Package without publication credentials
+        id: package
+        run: |
+          set -Eeuo pipefail
+          mkdir -p .artifacts/chart-publication
+          helm package charts/rio --destination .artifacts/charts
+          packages=(.artifacts/charts/rio-*.tgz)
+          [[ ${#packages[@]} -eq 1 && -f "${packages[0]}" ]]
+          cp -- "${packages[0]}" .artifacts/chart-publication/rio.tgz
+          checksum=$(sha256sum .artifacts/chart-publication/rio.tgz)
+          printf 'sha256=%s\n' "${checksum%% *}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: rio-chart-${{ github.sha }}
+          path: .artifacts/chart-publication/rio.tgz
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: validate
+    if: github.repository == 'otelx/rio' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/chart-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # Keep validation dependencies, tests, and packaging in validate.
+      # Publish only the validated package from this workflow run.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.validate.outputs.artifact_id }}
+          path: .artifacts/chart-publication
+          merge-multiple: true
+      - name: Verify the package handoff
+        env:
+          EXPECTED_SHA256: ${{ needs.validate.outputs.sha256 }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$EXPECTED_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  %s\n' "$EXPECTED_SHA256" .artifacts/chart-publication/rio.tgz | sha256sum -c -
+      - name: Set up Helm 4
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+          checksum-policy: required
+          token: ''
+      - name: Verify package identity before authentication
+        env:
+          OCI_VERSION: ${{ needs.validate.outputs.oci_version }}
+        run: |
+          set -Eeuo pipefail
+          metadata=$(helm show chart .artifacts/chart-publication/rio.tgz)
+          grep -Fxq 'name: rio' <<< "$metadata"
+          version=$(sed -n 's/^version: //p' <<< "$metadata")
+          [[ "${version/+/_}" == "$OCI_VERSION" ]]
+      - name: Refuse existing versions and publish the verified package
+        env:
+          OCI_VERSION: ${{ needs.validate.outputs.oci_version }}
+          REGISTRY_TOKEN: ${{ github.token }}
+          REGISTRY_USERNAME: ${{ github.actor }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$OCI_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-_+][0-9A-Za-z._+-]+)?$ ]]
+          publication_auth=$(mktemp -d)
+          trap 'rm -rf -- "$publication_auth"' EXIT
+          export DOCKER_CONFIG="$publication_auth/docker"
+          export HELM_REGISTRY_CONFIG="$publication_auth/helm.json"
+          mkdir -p "$DOCKER_CONFIG"
+          printf '%s' "$REGISTRY_TOKEN" | helm registry login ghcr.io --username "$REGISTRY_USERNAME" --password-stdin
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USERNAME" --password-stdin
+          scripts/check-image-absent.sh "ghcr.io/otelx/rio/charts/rio:$OCI_VERSION"
+          helm push .artifacts/chart-publication/rio.tgz oci://ghcr.io/otelx/rio/charts
