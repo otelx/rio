@@ -223,7 +223,7 @@ The November 30, 2026 assessment used the latest official releases, Helm 3.22.1 
 
 CI reads its Python version from `.python-version` and installs shared validation dependencies from `.github/requirements.txt`; Renovate maintains both files through its built-in managers.
 
-Run `make helm-test` with Helm, Python/PyYAML, and OpenSSL available. It checks rendering, values validation, packaging, and parent-chart contracts without using a Kubernetes context.
+Run `make helm-test` with Helm, Python/PyYAML, and OpenSSL available. `make helm-e2e` additionally requires Docker 28+ (native-platform image archives), kind v0.33.0, kubectl and accessible candidate images through `OPERATOR_IMAGE` and `PAYLOAD_IMAGE`. It creates its own cluster and private kubeconfig, refuses existing cluster names, removes successful runs, and preserves failed runs under ignored `.artifacts/helm-e2e/`. It never uses the current kubeconfig. `KEEP_CLUSTER=true` preserves a successful cluster for inspection. Do not upload rendered Secrets, kubeconfig, private keys, or Helm release records as test artifacts.
 
 Chart versions follow SemVer independently of `appVersion`. Increment `version` for every chart change; increment `appVersion` and both image defaults only for a compatible tested application release. Chart-only fixes retain the same application defaults. Update the exact dependency example version with each chart release.
 
