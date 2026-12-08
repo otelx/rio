@@ -59,7 +59,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          python-version: '3.12'
+          python-version-file: .python-version
       - name: Install chart validation dependencies
         run: python3 -m pip install -r .github/requirements.txt
       # Literal action inputs let Renovate track each Helm major independently.
@@ -243,7 +243,7 @@ jobs:
           make e2e
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          python-version: '3.12'
+          python-version-file: .python-version
       - name: Set up Helm 3
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
@@ -295,7 +295,7 @@ jobs:
           cache: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          python-version: '3.12'
+          python-version-file: .python-version
       - name: Install kind and validation dependencies
         env:
           GOBIN: ${{ github.workspace }}/.artifacts/bin
