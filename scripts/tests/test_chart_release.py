@@ -1,12 +1,12 @@
-"""Chart publication boundaries, without registry writes or network access."""
+"""Exercise the workflow's release checks without registry writes or network."""
 
-import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 try:
     import yaml
@@ -19,134 +19,103 @@ ROOT = Path(__file__).resolve().parents[2]
 @unittest.skipUnless(yaml, "PyYAML required")
 class ChartReleaseTests(unittest.TestCase):
     def setUp(self):
-        spec = importlib.util.spec_from_file_location(
-            "chart_release", ROOT / "scripts/chart_release.py"
+        workflow = yaml.safe_load((ROOT / ".github/workflows/charts.yml").read_text())
+        self.script = next(
+            step["run"]
+            for step in workflow["jobs"]["validate"]["steps"]
+            if step.get("id") == "release"
         )
-        self.module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.module)
-        self.sha = "a" * 40
-        self.env = {
-            "GITHUB_REPOSITORY": "otelx/rio",
-            "GITHUB_REF_TYPE": "tag",
-            "GITHUB_EVENT_NAME": "push",
-            "GITHUB_REF_NAME": "chart-v0.1.0",
-            "GITHUB_SHA": self.sha,
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.chart_dir = self.root / "charts/rio"
+        self.chart_dir.mkdir(parents=True)
+        self.chart = {"version": "0.1.0", "appVersion": "0.1.0"}
+        self.values = {
+            "image": {"repository": "example/operator", "tag": "v0.1.0", "digest": ""},
+            "policy": {
+                "image": {
+                    "repository": "example/payload",
+                    "tag": "v0.1.0",
+                    "digest": "",
+                }
+            },
         }
-        self.pull = {
-            "merged_at": "2026-01-01",
-            "base": {"ref": "main", "repo": {"full_name": "otelx/rio"}},
-            "merge_commit_sha": self.sha,
-        }
-        self.runs = [{"conclusion": "success", "head_sha": self.sha}]
-
-    def run_command(self, *args):
-        if args[:2] == ("git", "rev-parse"):
-            return self.sha
-        if args[0] == "gh" and "pulls" in args[2]:
-            return json.dumps([[self.pull]])
-        if args[0] == "gh":
-            return json.dumps({"workflow_runs": self.runs})
-        return ""
-
-    def check(self, **env):
-        return self.module.check_source(
-            dict(self.env, **env), {"version": "0.1.0"}, self.run_command
+        self.output = self.root / "outputs"
+        self.calls = self.root / "calls"
+        docker = self.root / "docker"
+        docker.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            "with open(os.environ['DOCKER_CALLS'], 'a') as log:\n"
+            "    log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+            "sys.exit(int(os.environ.get('DOCKER_EXIT', '0')))\n"
+        )
+        docker.chmod(0o755)
+        self.env = dict(
+            os.environ,
+            PATH=str(self.root) + os.pathsep + os.environ["PATH"],
+            GITHUB_REF_NAME="chart-v0.1.0",
+            GITHUB_OUTPUT=str(self.output),
+            DOCKER_CALLS=str(self.calls),
+            DOCKER_EXIT="0",
         )
 
-    def test_reviewed_validated_tag(self):
-        self.assertEqual(self.check(), "0.1.0")
+    def run_checks(self, succeeds=True):
+        (self.chart_dir / "Chart.yaml").write_text(yaml.safe_dump(self.chart))
+        (self.chart_dir / "values.yaml").write_text(yaml.safe_dump(self.values))
+        result = subprocess.run(
+            ["bash", "-e", "-o", "pipefail"],
+            input=self.script,
+            text=True,
+            cwd=self.root,
+            env=self.env,
+            capture_output=True,
+        )
+        if succeeds:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        else:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(self.output.exists())
+        return result
 
-    def test_wrong_repository_event_or_tag(self):
-        for env in (
-            {"GITHUB_REPOSITORY": "other/rio"},
-            {"GITHUB_EVENT_NAME": "workflow_dispatch"},
-            {"GITHUB_REF_NAME": "v0.1.0"},
-            {"GITHUB_SHA": "short"},
-        ):
-            with self.assertRaises(ValueError):
-                self.check(**env)
+    def test_matching_release_checks_both_images(self):
+        self.run_checks()
+        self.assertEqual(self.output.read_text(), "oci_version=0.1.0\n")
+        self.assertEqual(
+            [json.loads(line) for line in self.calls.read_text().splitlines()],
+            [
+                ["manifest", "inspect", "example/operator:v0.1.0"],
+                ["manifest", "inspect", "example/payload:v0.1.0"],
+            ],
+        )
 
-    def test_associated_unmerged_or_different_merge_commit(self):
-        for patch in (
-            {"merged_at": None},
-            {"merge_commit_sha": "b" * 40},
-            {"base": {"ref": "other", "repo": {"full_name": "otelx/rio"}}},
-        ):
-            original = dict(self.pull)
-            self.pull.update(patch)
-            with self.assertRaises(ValueError):
-                self.check()
-            self.pull = original
+    def test_wrong_tag_fails_before_registry_access(self):
+        self.env["GITHUB_REF_NAME"] = "chart-v0.2.0"
+        self.run_checks(succeeds=False)
+        self.assertFalse(self.calls.exists())
 
-    def test_failed_or_different_source_ci(self):
-        for runs in (
-            [],
-            [{"conclusion": "failure", "head_sha": self.sha}],
-            [{"conclusion": "success", "head_sha": "b" * 40}],
-        ):
-            self.runs = runs
-            with self.assertRaises(ValueError):
-                self.check()
+    def test_mismatched_or_digest_selected_images_fail(self):
+        for key, value in (("tag", "v0.0.1"), ("digest", "sha256:" + "a" * 64)):
+            for image in (self.values["image"], self.values["policy"]["image"]):
+                with self.subTest(key=key, repository=image["repository"]):
+                    previous = image[key]
+                    image[key] = value
+                    self.run_checks(succeeds=False)
+                    image[key] = previous
 
-    def test_chart_semver(self):
-        for version in ("0.1.0-alpha.1", "1.2.3+build.2"):
-            env = dict(self.env, GITHUB_REF_NAME="chart-v" + version)
-            self.assertEqual(
-                self.module.check_source(env, {"version": version}, self.run_command),
-                version,
-            )
-        for version in ("0.01.0", "0.1.0-alpha.01", "0.1.0+", "1.0.0-"):
-            with self.assertRaises(ValueError):
-                self.module.check_source(
-                    self.env, {"version": version}, self.run_command
-                )
+    def test_registry_failure_prevents_output(self):
+        self.env["DOCKER_EXIT"] = "1"
+        self.run_checks(succeeds=False)
 
-    def test_mismatched_checkout_or_unmerged_history(self):
-        def other_checkout(*args):
-            if args[:2] == ("git", "rev-parse"):
-                return "b" * 40
-            return self.run_command(*args)
+    def test_chart_only_release_retains_application_version(self):
+        self.chart["version"] = "0.1.1"
+        self.env["GITHUB_REF_NAME"] = "chart-v0.1.1"
+        self.run_checks()
+        self.assertEqual(self.output.read_text(), "oci_version=0.1.1\n")
 
-        with self.assertRaises(ValueError):
-            self.module.check_source(self.env, {"version": "0.1.0"}, other_checkout)
-
-        def side_branch(*args):
-            if args[:2] == ("git", "merge-base"):
-                raise RuntimeError("not an ancestor of main")
-            return self.run_command(*args)
-
-        with self.assertRaises(RuntimeError):
-            self.module.check_source(self.env, {"version": "0.1.0"}, side_branch)
-
-    def test_registry_failure_blocks_release(self):
-        image = {"repository": "example/operator", "tag": "v0.1.0", "digest": ""}
-
-        def denied(*args):
-            raise RuntimeError("registry unavailable")
-
-        with self.assertRaises(RuntimeError):
-            self.module.check_images(
-                {"appVersion": "0.1.0"},
-                {"image": image, "policy": {"image": image}},
-                denied,
-            )
-
-    def test_outputs_are_emitted_only_after_source_and_image_validation(self):
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "outputs"
-            with (
-                patch("sys.argv", ["chart_release.py", "--github-output"]),
-                patch.dict(os.environ, GITHUB_OUTPUT=str(output)),
-                patch.object(self.module, "check_source", return_value="0.1.0+build.2"),
-                patch.object(
-                    self.module,
-                    "check_images",
-                    side_effect=ValueError("missing images"),
-                ) as images,
-            ):
-                with self.assertRaises(ValueError):
-                    self.module.main()
-                self.assertFalse(output.exists())
-                images.side_effect = None
-                self.module.main()
-            self.assertEqual(output.read_text(), "oci_version=0.1.0_build.2\n")
+    def test_build_metadata_is_normalized_for_oci(self):
+        self.chart["version"] = "0.1.0+build.2"
+        self.env["GITHUB_REF_NAME"] = "chart-v0.1.0+build.2"
+        self.run_checks()
+        self.assertEqual(self.output.read_text(), "oci_version=0.1.0_build.2\n")

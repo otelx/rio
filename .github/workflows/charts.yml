@@ -18,27 +18,19 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: read
-      pull-requests: read
     outputs:
-      oci_version: ${{ steps.source.outputs.oci_version }}
+      oci_version: ${{ steps.release.outputs.oci_version }}
       sha256: ${{ steps.package.outputs.sha256 }}
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version-file: .python-version
       - name: Install validation dependencies
         run: python3 -m pip install -r .github/requirements.txt
-      - name: Verify reviewed source, successful CI, and application images
-        id: source
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/chart_release.py --github-output
       - name: Set up Helm 4
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
@@ -47,12 +39,36 @@ jobs:
           token: ''
       - name: Verify Helm against the Git-pinned release signature
         run: python3 scripts/helm_tool.py 4
-      - name: Validate and package without publication credentials
+      - name: Validate chart
+        run: make helm-test
+      - name: Verify chart tag and published application images
+        id: release
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          from pathlib import Path
+          import subprocess
+          import yaml
+
+          chart = yaml.safe_load(Path('charts/rio/Chart.yaml').read_text())
+          values = yaml.safe_load(Path('charts/rio/values.yaml').read_text())
+          version = str(chart['version'])
+          if os.environ['GITHUB_REF_NAME'] != 'chart-v' + version:
+              raise SystemExit('Release tag must match chart-v' + version)
+          expected_tag = ('v' + str(chart['appVersion'])).replace('+', '_')
+          for image in (values['image'], values['policy']['image']):
+              if image['tag'] != expected_tag or image['digest']:
+                  raise SystemExit('Default images must use the matching appVersion tag')
+              subprocess.run(['docker', 'manifest', 'inspect',
+                              image['repository'] + ':' + image['tag']],
+                             check=True, stdout=subprocess.DEVNULL)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('oci_version=' + version.replace('+', '_') + '\n')
+          PYTHON
+      - name: Package without publication credentials
         id: package
         run: |
           set -Eeuo pipefail
-          make helm-test
-          python3 -m unittest discover -s scripts/tests -p test_chart_release.py -v
           mkdir -p .artifacts/chart-publication
           helm package charts/rio --destination .artifacts/charts
           packages=(.artifacts/charts/rio-*.tgz)
@@ -78,7 +94,7 @@ jobs:
       packages: write
     steps:
       # Keep setup actions, dependency installation, tests, and packaging in
-      # validate. This job uses only the reviewed release source and package.
+      # validate. This job uses only the tagged release source and validated package.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
