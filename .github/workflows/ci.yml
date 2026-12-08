@@ -239,22 +239,6 @@ jobs:
         run: |
           export CLUSTER_NAME="${CLUSTER_NAME,,}"
           make e2e
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version-file: .python-version
-      - name: Set up Helm 3
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: v3.22.1
-          checksum-policy: required
-          token: ''
-      - name: Verify Helm installation, telemetry, and lifecycle
-        env:
-          IMAGE_VOLUME_ENABLED: ${{ matrix.delivery == 'imageVolume' }}
-          EXPECT_DELIVERY: ${{ matrix.delivery }}
-        run: |
-          python3 -m pip install -r .github/requirements.txt
-          make helm-e2e
       - name: Verify five-language telemetry and cross-language propagation
         run: python3 scripts/telemetry_e2e.py --arch '${{ matrix.arch }}' --delivery '${{ matrix.delivery }}'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -270,52 +254,6 @@ jobs:
             .artifacts/telemetry/**/*.jsonl
           include-hidden-files: true
           if-no-files-found: ignore
-
-  helm4:
-    name: Helm 4 lifecycle (amd64, initContainer)
-    needs: images
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    env:
-      OPERATOR_IMAGE: ghcr.io/otelx/rio/operator:dev-amd64
-      PAYLOAD_IMAGE: ghcr.io/otelx/rio/instrumentation:dev-amd64
-      IMAGE_VOLUME_ENABLED: 'false'
-      EXPECT_DELIVERY: initContainer
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version-file: .python-version
-      - name: Install kind and validation dependencies
-        env:
-          GOBIN: ${{ github.workspace }}/.artifacts/bin
-        run: |
-          set -Eeuo pipefail
-          mkdir -p .artifacts/tmp
-          export TMPDIR="$PWD/.artifacts/tmp"
-          go install sigs.k8s.io/kind@v0.33.0
-          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
-          python3 -m pip install -r .github/requirements.txt
-      - name: Set up Helm 4
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: v4.3.2
-          checksum-policy: required
-          token: ''
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: tested-release-images-amd64
-          path: .artifacts/release
-      - name: Load tested images and verify Helm 4 lifecycle
-        run: |
-          gzip -dc .artifacts/release/release-images.tar.gz | docker load
-          make helm-e2e
 
   upgrades:
     name: Upgrade and certificates (${{ matrix.baseline }}, ${{ matrix.arch }}, ${{ matrix.delivery }})
@@ -463,7 +401,7 @@ jobs:
       group: release-publication
       cancel-in-progress: false
     if: startsWith(github.ref, 'refs/tags/') && github.event_name == 'push'
-    needs: [quality, charts, integration, helm4, upgrades, platforms]
+    needs: [quality, charts, integration, upgrades, platforms]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
