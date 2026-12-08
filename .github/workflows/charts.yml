@@ -33,7 +33,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install validation dependencies
-        run: python3 -m pip install PyYAML==6.0.3
+        run: python3 -m pip install -r .github/requirements.txt
       - name: Verify reviewed source, successful CI, and application images
         id: source
         env:
