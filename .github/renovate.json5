@@ -25,22 +25,6 @@
     managerFilePatterns: ['/(^|/)requirements\\.lock$/'],
   },
 
-  // Helm publishes detached signatures as release assets. Pin their bytes in
-  // Git and let Renovate update the equivalent asset across Helm releases.
-  customManagers: [
-    {
-      customType: 'regex',
-      managerFilePatterns: ['/^\\.github/helm-tools\\.json$/'],
-      matchStrings: [
-        '"version":\\s*"(?<currentValue>v[^"]+)",\\s*"platform":\\s*"linux-(?:amd64|arm64)",\\s*"signatureSha256":\\s*"(?<currentDigest>[a-f0-9]{64})"',
-      ],
-      datasourceTemplate: 'github-release-attachments',
-      packageNameTemplate: 'helm/helm',
-      depNameTemplate: 'helm',
-      versioningTemplate: 'semver',
-    },
-  ],
-
   packageRules: [
     {
       description: 'Group routine Go module updates separately from the toolchain',
@@ -63,7 +47,7 @@
     },
     {
       description: 'Keep Helm 3 compatibility checks on the Helm 3 release line',
-      matchManagers: ['github-actions', 'custom.regex'],
+      matchManagers: ['github-actions'],
       matchPackageNames: ['helm/helm'],
       matchCurrentVersion: '/^v?3\\./',
       allowedVersions: '>=3 <4',
@@ -71,7 +55,7 @@
     },
     {
       description: 'Keep Helm 4 validation and publication on the Helm 4 release line',
-      matchManagers: ['github-actions', 'custom.regex'],
+      matchManagers: ['github-actions'],
       matchPackageNames: ['helm/helm'],
       matchCurrentVersion: '/^v?4\\./',
       allowedVersions: '>=4 <5',
